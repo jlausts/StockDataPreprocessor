@@ -8,14 +8,17 @@
 #include <time.h>
 #include <string.h>
 
-// #define MIN_PRICE 0.05f
+#define MIN_PRICE 0.000001f
+#define MAX_PRICE_CHANGE 10
+#define MIN_PRICE_CHANGE 0.01f
+
 // #define MIN_PRICE_COUNT (390 * 20) // one month
 // #define MAX_MINUTE_GAP (390*10) // 10 trading days
 #define OUTPUT_STOCKS_DIR "stocks/ffilled/"
 #define OUTPUT_STOCKS_TS_DIR "stocks/ts/"
 #define STOCKS_DIR "all_stocks/"
 #define TRADABLE_DAYS_FILE "tradableDays.bin"
-#define MAX_DAYS 6559
+#define MAX_DAYS 65590
 #define MAX_MINUTES (MAX_DAYS * 390)
 #define MAX_BUF (225723948 + 4)
 #define START_HOUR 9
@@ -52,6 +55,13 @@ float close[MAX_MINUTES];
 TS ts[MAX_MINUTES];
 int32_t unix_from_file[MAX_MINUTES];
 char buf[MAX_BUF];
+
+
+// print timestamp
+void pts(TS *t, const char end)
+{
+    printf("%d-%d-%d %d:%d%c", t->year, t->month, t->day, t->hour, t->minute, end);
+}
 
 int32_t to_unix(const TS *const t)
 {
@@ -106,6 +116,11 @@ static inline void parse_ts_fields(const char *s, TS *t)
 void get_tradable_days(size_t *len)
 {
     FILE *fp = fopen(TRADABLE_DAYS_FILE, "rb");
+    if (fp == NULL)
+    {
+        puts("fp is null");
+        exit(0);
+    }
     fseek(fp, 0, SEEK_END);
     *len = ftell(fp);
     rewind(fp);
@@ -140,6 +155,8 @@ int parse_open_close_and_ts(const size_t len, size_t *num_minutes)
     end = buf + len;
     minute = 0;
     int min_price_count = 0;
+
+    int k = 0;
 
     while (p < end)
     {
@@ -203,6 +220,7 @@ int parse_open_close_and_ts(const size_t len, size_t *num_minutes)
 
         p++;
         close[minute] = strtof(p, &q);
+        
         // comma where it shouldnt be.
         if (q == p)
         {
@@ -211,6 +229,26 @@ int parse_open_close_and_ts(const size_t len, size_t *num_minutes)
             return -8;
         }
 
+        // price change too high
+        if (minute > 0)
+        {
+            const float change = open[minute] / open[minute-1];
+            if (change > MAX_PRICE_CHANGE || change < MIN_PRICE_CHANGE)
+            {
+                pts(&ts[minute], ' ');
+                printf(" final: %f initial: %f\n", open[minute], open[minute-1]);
+                return -9;
+            }
+        }
+
+        // constrain to non-zero prices.
+        if (open[minute] < MIN_PRICE)
+            open[minute] = MIN_PRICE;
+
+        // if (++k > 100)
+        // {
+        //     printf("%f\n", open[minute]);
+        // }
 
         // price too low for too long.
         // if (open[minute] < MIN_PRICE)
@@ -277,12 +315,6 @@ static inline bool within_tradable_time(TS *a)
     return a->hour < END_HOUR && ((a->hour * 60 + a->minute) > (START_HOUR * 60 + START_MINUTE));
 }
 
-// print timestamp
-void pts(TS *t, const char end)
-{
-    printf("%d-%d-%d %d:%d%c", t->year, t->month, t->day, t->hour, t->minute, end);
-}
-
 void ffill(size_t *const num_minutes, size_t *const start_index)
 {
     const size_t minutes_from_file = *num_minutes;
@@ -319,9 +351,7 @@ void ffill(size_t *const num_minutes, size_t *const start_index)
         if (filled.unix_ts[i] == unix_from_file[j])
             filled.open[i++] = open[j++];
         else if (filled.unix_ts[i] > unix_from_file[j])
-        {
             while(filled.unix_ts[i] > unix_from_file[++j]);
-        }
         else
         {
             filled.open[i] = close[j - 1];
@@ -467,9 +497,8 @@ int main()
         }
         fflush(stdout);
 
-        // if (strcmp("KYIV", ent->d_name))
+        // if (strcmp("COST", ent->d_name))
         //     continue;
-
         process_stock(STOCKS_DIR, ent->d_name, num_minutes, start_index, file_len);
 
         // if (i > 50)
