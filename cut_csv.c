@@ -21,6 +21,7 @@
 #define NO_DATA_TOO_LONG_FILE "errors/no_data_too_long.txt"
 #define ONE_MINUTE_LARGE_DIFF_FILE "errors/one_minute_large_diff.txt"
 
+#define MINIMUM_MINUTES (390 * 30) // one month
 #define MAX_SECONDS_NO_DATA (60 * (60 * 60 * 24)) // 60 trading days
 #define MAX_OPEN_CLOSE_DIFF 5.0f
 #define OUTPUT_STOCKS_CLOSE "cut_stocks/close/"
@@ -50,6 +51,7 @@ typedef struct __attribute((packed))
     uint8_t month;
     uint16_t year;
 } TS;
+
 
 typedef struct
 {
@@ -440,6 +442,8 @@ int parse_open_close_and_ts(const size_t len, size_t *num_minutes, const char *c
     for (uint8_t i = 0; stock[i] != '.'; ++i)
         ticker[i] = stock[i];
 
+    int return_val = 0;
+
     while (p < end)
     {
         char *q;
@@ -466,7 +470,7 @@ int parse_open_close_and_ts(const size_t len, size_t *num_minutes, const char *c
             sprintf(tmp, "%s, open:%15.6f, close:%15.6f, %04d-%02d-%02d %02d:%02d\n", 
                 stock, open[minute], close[minute], ts[minute].year, ts[minute].month, ts[minute].day, ts[minute].hour, ts[minute].minute);
             append(OPEN_CLOSE_DIFF_FILE, tmp);
-            return -9;
+            return_val = -9;
         }
 
         if (__builtin_expect(minute, true))
@@ -485,14 +489,14 @@ int parse_open_close_and_ts(const size_t len, size_t *num_minutes, const char *c
             // }
             
             if ((fabsf(1 - open[minute] / open[minute - 1]) > MAX_MINUTE_DIFF || fabsf(1 - open[minute - 1] / open[minute]) > MAX_MINUTE_DIFF) 
-                && open[minute] > MIN_PRICE_FOR_DIFF)
+                && (open[minute] > MIN_PRICE_FOR_DIFF || open[minute - 1] > MIN_PRICE_FOR_DIFF))
             {
                 if (not_on_split(unix_from_file[minute-1], unix_from_file[minute], ticker))
                 {
                     sprintf(tmp, "%s, %15.6f, %15.6f, %04d-%02d-%02d %02d:%02d\n", 
                         stock, open[minute-1], open[minute], ts[minute].year, ts[minute].month, ts[minute].day, ts[minute].hour, ts[minute].minute);
                     append(ONE_MINUTE_LARGE_DIFF_FILE, tmp);
-                    return -90;
+                    return_val = -90;
                 } 
             }
         }
@@ -507,9 +511,10 @@ int parse_open_close_and_ts(const size_t len, size_t *num_minutes, const char *c
         while (p < end && *p != '\n') p++;
         if (p < end && *p == '\n') p++;
     }
-
+    if (minute < MINIMUM_MINUTES)
+        return -20;
     *num_minutes = minute;
-    return 0;
+    return return_val;
 }
 
 void save_arr(const char *const stock, const size_t start_index, 
@@ -553,20 +558,22 @@ void process_stock(const char *const folder_name, const char const* stock, size_
     static char file[1024];
     sprintf(file, "%s%s", folder_name, stock);
     read_csv_to_buf(file, &file_len);
-    //fix_large_gaps_in_data(&file_len);
     int val = parse_open_close_and_ts(file_len, &num_minutes, stock);
     if (val)
     {
         return;
         printf("stock: %s exit code from parse_open_close_and_ts %d\n", stock, val);
     }
-    //fix_large_gaps_in_data(&file_len);
     
-    // save(stock, start_index, num_minutes);  
+    save(stock, start_index, num_minutes);  
 }
 
 int main()
 {
+    system("mkdir -p " OUTPUT_STOCKS_OPEN);
+    system("mkdir -p " OUTPUT_STOCKS_CLOSE);
+    system("mkdir -p " OUTPUT_STOCKS_TS);
+
     size_t num_tradable_days, num_minutes, file_len, start_index;
     clear_file(NO_DATA_TOO_LONG_FILE);
     clear_file(ONE_MINUTE_LARGE_DIFF_FILE);
@@ -598,7 +605,7 @@ int main()
 
         // if (strcmp("FEDU.csv", ent->d_name))
         //     continue;
-        // if (c < 8640) continue;
+        // if (c < 12000) continue;
         // printf("%s\n", ent->d_name);
         process_stock(STOCKS_DIR, ent->d_name, num_minutes, start_index, file_len);
     }
@@ -606,4 +613,5 @@ int main()
     puts("\nDone.");
     return EXIT_SUCCESS;
 }
+
 
